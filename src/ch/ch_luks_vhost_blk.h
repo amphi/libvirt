@@ -30,6 +30,10 @@ virCHLuksVhostBlkNew(const char *stateDir,
                      const virDomainDef *def,
                      virDomainDiskDef *disk);
 
+char *
+virCHLuksVhostBlkCreateKeyFile(virCHLuksVhostBlk *proc,
+                               const char *stateDir);
+
 virCommand *
 virCHLuksVhostBlkBuildCommand(virCHLuksVhostBlk *proc,
                               const char *keyPath,
