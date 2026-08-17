@@ -81,6 +81,9 @@ virCHDomainObjPrivateAlloc(void *opaque)
         return NULL;
     }
     priv->driver = opaque;
+    priv->luksVhostBlk =
+        g_ptr_array_new_with_free_func(
+            (GDestroyNotify) virCHLuksVhostBlkFree);
 
     return priv;
 }
@@ -97,6 +100,7 @@ virCHDomainObjPrivateFree(void *data)
     virBitmapFree(priv->autoNodeset);
     virCgroupFree(priv->cgroup);
     virMutexDestroy(&priv->migrationStatsMutex);
+    g_clear_pointer(&priv->luksVhostBlk, g_ptr_array_unref);
     g_free(priv->pidfile);
     g_free(priv);
 }
@@ -234,12 +238,6 @@ virDomainXMLPrivateDataCallbacks virCHDriverPrivateDataCallbacks = {
     .free = virCHDomainObjPrivateFree,
     .vcpuNew = virCHDomainVcpuPrivateNew,
 };
-
-static bool
-virCHDiskUsesLuksVhostBlk(const virDomainDiskDef *disk)
-{
-    return STREQ_NULLABLE(virDomainDiskGetDriver(disk), CH_LUKS_VHOST_BLK_DRIVER);
-}
 
 static int
 chValidateDomainDiskDev(const virDomainDiskDef *disk, const virDomainDef *def)
