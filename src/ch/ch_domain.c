@@ -21,8 +21,10 @@
 #include <config.h>
 
 #include "ch_domain.h"
+#include "ch_luks_vhost_blk.h"
 #include "domain_driver.h"
 #include "domain_validate.h"
+#include "libvirt/virterror.h"
 #include "virchrdev.h"
 #include "virlog.h"
 #include "virtime.h"
@@ -233,6 +235,115 @@ virDomainXMLPrivateDataCallbacks virCHDriverPrivateDataCallbacks = {
     .vcpuNew = virCHDomainVcpuPrivateNew,
 };
 
+static bool
+virCHDiskUsesLuksVhostBlk(const virDomainDiskDef *disk)
+{
+    return STREQ_NULLABLE(virDomainDiskGetDriver(disk), CH_LUKS_VHOST_BLK_DRIVER);
+}
+
+static int
+chValidateDomainDiskDev(const virDomainDiskDef *disk, const virDomainDef *def)
+{
+    const char *driverName = virDomainDiskGetDriver(disk);
+    const virStorageEncryption *enc = disk->src->encryption;
+
+    if (driverName &&
+        STRNEQ(driverName, "ch") &&
+        STRNEQ(driverName, CH_LUKS_VHOST_BLK_DRIVER)) {
+            virReportError(VIR_ERR_CONFIG_UNSUPPORTED,
+                           _("unsupported driver name '%1$s' for disk '%2$s'"),
+                           driverName, disk->dst);
+            return -1;
+    }
+
+    if (!virCHDiskUsesLuksVhostBlk(disk)) {
+        if (enc) {
+            virReportError(VIR_ERR_CONFIG_UNSUPPORTED,
+                           _("encrypted disk '%1$s' requires the "
+                             "'luks-vhost-blk' driver"),
+                           disk->dst);
+            return -1;
+        }
+
+        return 0;
+    } else {
+        // XXX: Remove later to enable using luks-vhost-blk.
+        virReportError(VIR_ERR_CONFIG_UNSUPPORTED,
+                       _("using luks-vhost-blk is temporarily disabled"));
+        return -1;
+    }
+
+    if (disk->src->type != VIR_STORAGE_TYPE_FILE ||
+        !disk->src->path) {
+        virReportError(VIR_ERR_CONFIG_UNSUPPORTED,
+                       _("luks-vhost-blk disk '%1$s' requires a file source"),
+                       disk->dst);
+        return -1;
+    }
+
+    if (disk->bus != VIR_DOMAIN_DISK_BUS_VIRTIO) {
+        virReportError(VIR_ERR_CONFIG_UNSUPPORTED,
+                       _("luks-vhost-blk disk '%1$s' requires a virtio bus"),
+                       disk->dst);
+        return -1;
+    }
+
+    if (disk->src->format != VIR_STORAGE_FILE_RAW &&
+        disk->src->format != VIR_STORAGE_FILE_NONE) {
+        virReportError(VIR_ERR_CONFIG_UNSUPPORTED,
+                       _("luks-vhost-blk disk '%1$s' requires raw storage"),
+                       disk->dst);
+        return -1;
+    }
+
+    if (!enc ||
+        enc->format != VIR_STORAGE_ENCRYPTION_FORMAT_LUKS2) {
+        virReportError(VIR_ERR_CONFIG_UNSUPPORTED,
+                       _("luks-vhost-blk disk '%1$s' requires LUKS2 encryption"),
+                       disk->dst);
+        return -1;
+    }
+
+    if (enc->engine != VIR_STORAGE_ENCRYPTION_ENGINE_DEFAULT) {
+        virReportError(VIR_ERR_CONFIG_UNSUPPORTED,
+                       _("luks-vhost-blk disk '%1$s' does not support an "
+                         "explicit encryption engine"),
+                       disk->dst);
+        return -1;
+    }
+
+    if (enc->nsecrets != 1 ||
+        enc->secrets[0]->type !=
+        VIR_STORAGE_ENCRYPTION_SECRET_TYPE_PASSPHRASE) {
+        virReportError(VIR_ERR_CONFIG_UNSUPPORTED,
+                       _("luks-vhost-blk disk '%1$s' requires exactly one "
+                         "passphrase secret"),
+                       disk->dst);
+        return -1;
+    }
+
+    if (def->mem.access != VIR_DOMAIN_MEMORY_ACCESS_SHARED) {
+        virReportError(VIR_ERR_CONFIG_UNSUPPORTED,
+                       _("luks-vhost-blk requires shared guest memory"));
+        return -1;
+    }
+
+    if (disk->queues > 1) {
+        virReportError(VIR_ERR_CONFIG_UNSUPPORTED,
+                       _("luks-vhost-blk currently supports one queue"));
+        return -1;
+    }
+
+    if (disk->queue_size != 0 && disk->queue_size != 128) {
+        virReportError(VIR_ERR_CONFIG_UNSUPPORTED,
+                       _("luks-vhost-blk requires queue size 128"));
+        return -1;
+    }
+
+    return 0;
+
+}
+
 static int
 chValidateDomainDeviceDef(const virDomainDeviceDef *dev,
                           const virDomainDef *def,
@@ -242,6 +353,9 @@ chValidateDomainDeviceDef(const virDomainDeviceDef *dev,
     virCHDriver *driver = opaque;
     switch (dev->type) {
     case VIR_DOMAIN_DEVICE_DISK:
+        if (chValidateDomainDiskDev(dev->data.disk, def) < 0)
+            return -1;
+        break;
     case VIR_DOMAIN_DEVICE_NET:
     case VIR_DOMAIN_DEVICE_MEMORY:
     case VIR_DOMAIN_DEVICE_VSOCK:
