@@ -264,11 +264,6 @@ chValidateDomainDiskDev(const virDomainDiskDef *disk, const virDomainDef *def)
         }
 
         return 0;
-    } else {
-        // XXX: Remove later to enable using luks-vhost-blk.
-        virReportError(VIR_ERR_CONFIG_UNSUPPORTED,
-                       _("using luks-vhost-blk is temporarily disabled"));
-        return -1;
     }
 
     if (disk->src->type != VIR_STORAGE_TYPE_FILE ||

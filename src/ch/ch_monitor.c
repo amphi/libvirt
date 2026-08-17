@@ -30,6 +30,7 @@
 #include "ch_domain.h"
 #include "ch_events.h"
 #include "ch_interface.h"
+#include "ch_luks_vhost_blk.h"
 #include "ch_monitor.h"
 #include "ch_pci_addr.h"
 #include "ch_socket.h"
@@ -498,6 +499,11 @@ virCHMonitorBuildMemoryJson(virJSONValue *content, virDomainDef *vmdef)
         if (virCHMonitorBuildPrefaultJson(memory, vmdef) < 0)
             return -1;
 
+        if (vmdef->mem.access == VIR_DOMAIN_MEMORY_ACCESS_SHARED) {
+            if (virJSONValueObjectAppendBoolean(memory, "shared", true) < 0)
+                return -1;
+        }
+
         if (virJSONValueObjectAppend(content, "memory", &memory) < 0)
             return -1;
     }
@@ -506,7 +512,10 @@ virCHMonitorBuildMemoryJson(virJSONValue *content, virDomainDef *vmdef)
 }
 
 int
-virCHMonitorBuildDiskJson(virJSONValue *disks, virDomainDiskDef *diskdef)
+virCHMonitorBuildDiskJson(virCHDriver *driver,
+                          virDomainDef *vmdef,
+                          virJSONValue *disks,
+                          virDomainDiskDef *diskdef)
 {
     g_autoptr(virJSONValue) disk = virJSONValueNewObject();
 
@@ -517,6 +526,44 @@ virCHMonitorBuildDiskJson(virJSONValue *disks, virDomainDiskDef *diskdef)
         virReportError(VIR_ERR_INTERNAL_ERROR, "Failed to allocate memory for disk JSON!");
         return -1;
     }
+
+    if (virCHDiskUsesLuksVhostBlk(diskdef)) {
+        g_autoptr(virCHDriverConfig) cfg =
+            virCHDriverGetConfig(driver);
+        g_autofree char *socketPath =
+            virCHLuksVhostBlkSocketPath(cfg->stateDir,
+                                        vmdef,
+                                        diskdef);
+
+        if (!socketPath)
+            return -1;
+
+        if (virJSONValueObjectAppendString(disk, "id",
+                                           diskdef->info.alias) < 0 ||
+            virJSONValueObjectAppendBoolean(disk, "vhost_user",
+                                            true) < 0 ||
+            virJSONValueObjectAppendString(disk, "vhost_socket",
+                                           socketPath) < 0 ||
+            virJSONValueObjectAppendNumberInt(disk, "num_queues",
+                                              1) < 0 ||
+            virJSONValueObjectAppendNumberInt(disk, "queue_size",
+                                              128) < 0)
+            return -1;
+
+        if (diskdef->info.type ==
+            VIR_DOMAIN_DEVICE_ADDRESS_TYPE_PCI) {
+            if (virJSONValueObjectAppendNumberInt(
+                    disk, "bdf_device",
+                    diskdef->info.addr.pci.slot) < 0)
+                return -1;
+        }
+
+        if (virJSONValueArrayAppend(disks, &disk) < 0)
+            return -1;
+
+        return 0;
+    }
+
 
     switch (diskdef->src->type) {
     case VIR_STORAGE_TYPE_FILE:
@@ -596,7 +643,9 @@ virCHMonitorBuildDiskJson(virJSONValue *disks, virDomainDiskDef *diskdef)
 }
 
 static int
-virCHMonitorBuildDisksJson(virJSONValue *content, virDomainDef *vmdef)
+virCHMonitorBuildDisksJson(virCHDriver *driver,
+                           virJSONValue *content,
+                           virDomainDef *vmdef)
 {
     g_autoptr(virJSONValue) disks = NULL;
     size_t i;
@@ -605,7 +654,7 @@ virCHMonitorBuildDisksJson(virJSONValue *content, virDomainDef *vmdef)
         disks = virJSONValueNewArray();
 
         for (i = 0; i < vmdef->ndisks; i++) {
-            if (virCHMonitorBuildDiskJson(disks, vmdef->disks[i]) < 0) {
+            if (virCHMonitorBuildDiskJson(driver, vmdef, disks, vmdef->disks[i]) < 0) {
                 virReportError(VIR_ERR_INTERNAL_ERROR,
                            _("Failed to attach disk with alias '%s'"),
                            vmdef->disks[i]->info.alias);
@@ -991,7 +1040,7 @@ virCHMonitorBuildVMJson(virCHDriver *driver, virDomainDef *vmdef,
     if (virCHMonitorBuildPlatformJson(driver, content, vmdef) < 0)
         return -1;
 
-    if (virCHMonitorBuildDisksJson(content, vmdef) < 0)
+    if (virCHMonitorBuildDisksJson(driver, content, vmdef) < 0)
         return -1;
 
     if (virCHMonitorBuildRngJson(content, vmdef) < 0)

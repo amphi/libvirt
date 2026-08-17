@@ -4179,7 +4179,7 @@ chDomainAttachDeviceLive(virDomainObj *vm,
         }
 
         disks = virJSONValueNewArray();
-        if (virCHMonitorBuildDiskJson(disks, dev->data.disk) < 0) {
+        if (virCHMonitorBuildDiskJson(driver, vm->def, disks, dev->data.disk) < 0) {
             DBG("Attach disk failed");
             break;
         }

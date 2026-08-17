@@ -27,6 +27,7 @@
 #include "ch_alias.h"
 #include "ch_socket.h"
 #include "ch_domain.h"
+#include "ch_luks_vhost_blk.h"
 #include "ch_monitor.h"
 #include "ch_process.h"
 #include "domain_cgroup.h"
@@ -1157,6 +1158,9 @@ virCHProcessStart(virCHDriver *driver,
     if (virCHProcessPrepareHost(driver, vm) < 0)
         return -1;
 
+    if (virCHLuksVhostBlkStartAll(driver, vm, false) < 0)
+        goto cleanup;
+
     if (!priv->monitor) {
         /* And we can get the first monitor connection now too */
         if (!(priv->monitor = virCHProcessConnectMonitor(driver, vm, logfile))) {
@@ -1190,6 +1194,9 @@ virCHProcessStart(virCHDriver *driver,
                                    priv->driver->privileged,
                                    false,
                                    priv->machineName) < 0)
+        goto cleanup;
+
+    if (virCHLuksVhostBlkSetupCgroup(vm, priv->cgroup) < 0)
         goto cleanup;
 
     /* Bring up netdevs before starting CPUs */
@@ -1248,6 +1255,8 @@ virCHProcessStopOrKill(virCHDriver *driver,
         virProcessKill(vm->pid, kill ? SIGKILL : SIGTERM);
         g_clear_pointer(&priv->monitor, virCHMonitorClose);
     }
+
+    virCHLuksVhostBlkStopAll(vm);
 
     // Release the inhibitor, which leads to virtchd shutting down after 120
     // secs if no running domain is remaining.

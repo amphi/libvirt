@@ -222,7 +222,10 @@ size_t virCHMonitorGetThreadInfo(virCHMonitor *mon, bool refresh,
 int virCHMonitorGetIOThreads(virCHMonitor *mon,
                              virDomainIOThreadInfo ***iothreads);
 int
-virCHMonitorBuildDiskJson(virJSONValue *disks, virDomainDiskDef *diskdef);
+virCHMonitorBuildDiskJson(virCHDriver *driver,
+                          virDomainDef *vmdef,
+                          virJSONValue *disks,
+                          virDomainDiskDef *diskdef);
 
 int
 virCHMonitorBuildNetJson(virDomainNetDef *netdef,
