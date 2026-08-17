@@ -1,7 +1,10 @@
 #pragma once
 
+#include "ch_conf.h"
 #include "domain_conf.h"
+#include "vircgroup.h"
 #include "vircommand.h"
+#include "virdomainobjlist.h"
 
 #define CH_LUKS_VHOST_BLK_DRIVER "luks-vhost-blk"
 #define CH_LUKS_VHOST_BLK_BINARY "luks-vhost-blk"
@@ -38,6 +41,18 @@ virCommand *
 virCHLuksVhostBlkBuildCommand(virCHLuksVhostBlk *proc,
                               const char *keyPath,
                               bool migrationDestination);
+
+int
+virCHLuksVhostBlkStartAll(virCHDriver *driver,
+                          virDomainObj *vm,
+                          bool migrationDestination);
+
+void
+virCHLuksVhostBlkStopAll(virDomainObj *vm);
+
+int
+virCHLuksVhostBlkSetupCgroup(virDomainObj *vm,
+                             virCgroup *cgroup);
 
 void
 virCHLuksVhostBlkFree(virCHLuksVhostBlk *proc);

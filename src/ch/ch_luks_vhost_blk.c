@@ -4,21 +4,38 @@
 
 #include "ch_luks_vhost_blk.h"
 
+#include "ch_domain.h"
+
 #include "datatypes.h"
 #include "driver.h"
 #include "libvirt/libvirt.h"
+#include "virerror.h"
 #include "virfile.h"
 #include "viridentity.h"
 #include "virlog.h"
 #include "virpidfile.h"
+#include "virprocess.h"
 #include "virsecret.h"
 #include "virsecureerase.h"
+#include "virtime.h"
 #include "virutil.h"
 #include "viruuid.h"
 
 #define VIR_FROM_THIS VIR_FROM_CH
+#define CH_LUKS_VHOST_BLK_START_TIMEOUT (5 * 1000)
 
 VIR_LOG_INIT("ch.ch_luks_vhost_blk");
+
+static void
+virCHLuksVhostBlkUnlink(const char *path)
+{
+    if (!path)
+        return;
+
+    if (unlink(path) < 0 && errno != ENOENT)
+        VIR_WARN("Unable to remove luks-vhost-blk runtime file '%s': %s",
+                 path, g_strerror(errno));
+}
 
 bool
 virCHDiskUsesLuksVhostBlk(const virDomainDiskDef *disk)
@@ -194,6 +211,213 @@ virCHLuksVhostBlkBuildCommand(virCHLuksVhostBlk *proc,
     virCommandDaemonize(cmd);
 
     return g_steal_pointer(&cmd);
+}
+
+static void
+virCHLuksVhostBlkStop(virCHLuksVhostBlk *proc)
+{
+    virErrorPtr origError = NULL;
+
+    if (!proc)
+        return;
+
+    virErrorPreserveLast(&origError);
+
+    if (proc->pid > 0 &&
+        virProcessKill(proc->pid, 0) == 0) {
+        VIR_DEBUG("Stopping luks-vhost-blk process %lld",
+                  (long long) proc->pid);
+
+        if (virProcessKillPainfully(proc->pid, true) < 0)
+            VIR_WARN("Unable to stop luks-vhost-blk process %lld",
+                     (long long) proc->pid);
+    }
+
+    proc->pid = -1;
+
+    virCHLuksVhostBlkUnlink(proc->pidfile);
+    virCHLuksVhostBlkUnlink(proc->socketPath);
+
+    virErrorRestore(&origError);
+}
+
+static int
+virCHLuksVhostBlkStart(virCHLuksVhostBlk *proc,
+                       const char *stateDir,
+                       bool migrationDestination)
+{
+    g_autoptr(virCommand) cmd = NULL;
+    g_autofree char *keyPath = NULL;
+    virTimeBackOffVar timebackoff;
+    int rc;
+
+    if (virPidFileForceCleanupPath(proc->pidfile) < 0) {
+        virReportError(VIR_ERR_OPERATION_FAILED,
+                       _("unable to clean stale luks-vhost-blk PID file '%1$s'"),
+                       proc->pidfile);
+        return -1;
+    }
+
+    if (unlink(proc->socketPath) < 0 && errno != ENOENT) {
+        virReportSystemError(errno,
+                             _("unable to remove stale luks-vhost-blk "
+                               "socket '%1$s'"),
+                             proc->socketPath);
+        return -1;
+    }
+
+    if (!migrationDestination) {
+        keyPath = virCHLuksVhostBlkCreateKeyFile(proc, stateDir);
+        if (!keyPath)
+            return -1;
+    }
+
+    cmd = virCHLuksVhostBlkBuildCommand(proc,
+                                        keyPath,
+                                        migrationDestination);
+    if (!cmd)
+        goto error;
+
+    if (virCommandRun(cmd, NULL) < 0)
+        goto error;
+
+    if ((rc = virPidFileReadPath(proc->pidfile, &proc->pid)) < 0) {
+        virReportSystemError(-rc,
+                             _("unable to read luks-vhost-blk PID file '%1$s'"),
+                             proc->pidfile);
+        goto error;
+    }
+
+    if (virTimeBackOffStart(&timebackoff, 1, CH_LUKS_VHOST_BLK_START_TIMEOUT) < 0)
+        goto error;
+
+    while (virTimeBackOffWait(&timebackoff)) {
+        if (virFileExists(proc->socketPath)) {
+            if (keyPath &&
+                unlink(keyPath) < 0 &&
+                errno != ENOENT) {
+                virReportSystemError(errno,
+                                     _("unable to remove temporary "
+                                       "luks-vhost-blk key file '%1$s'"),
+                                     keyPath);
+                goto error;
+            }
+
+            VIR_DEBUG("luks-vhost-blk process %lld is ready on '%s'",
+                      (long long) proc->pid,
+                      proc->socketPath);
+            return 0;
+        }
+
+        if (virProcessKill(proc->pid, 0) < 0) {
+            virReportError(VIR_ERR_OPERATION_FAILED,
+                           _("luks-vhost-blk process for disk '%1$s' "
+                             "exited before creating socket '%2$s'"),
+                           proc->disk->dst,
+                           proc->socketPath);
+            goto error;
+        }
+    }
+
+    virReportError(VIR_ERR_OPERATION_TIMEOUT,
+                   _("timed out waiting for luks-vhost-blk "
+                     "socket '%1$s'"),
+                   proc->socketPath);
+
+ error:
+    if (keyPath)
+        virCHLuksVhostBlkUnlink(keyPath);
+
+    virCHLuksVhostBlkStop(proc);
+    return -1;
+}
+
+int
+virCHLuksVhostBlkStartAll(virCHDriver *driver,
+                          virDomainObj *vm,
+                          bool migrationDestination)
+{
+    virCHDomainObjPrivate *priv = CH_DOMAIN_PRIVATE(vm);
+    g_autoptr(virCHDriverConfig) cfg = virCHDriverGetConfig(driver);
+    size_t i;
+
+    if (priv->luksVhostBlk->len != 0) {
+        virReportError(VIR_ERR_INTERNAL_ERROR, "%s",
+                       _("luks-vhost-blk processes are already initialized"));
+        return -1;
+    }
+
+    for (i = 0; i < vm->def->ndisks; i++) {
+        g_autoptr(virCHLuksVhostBlk) proc = NULL;
+        virDomainDiskDef *disk = vm->def->disks[i];
+
+        if (!virCHDiskUsesLuksVhostBlk(disk))
+            continue;
+
+        proc = virCHLuksVhostBlkNew(cfg->stateDir,
+                                   vm->def,
+                                   disk);
+        if (!proc)
+            goto error;
+
+        if (virCHLuksVhostBlkStart(proc,
+                                  cfg->stateDir,
+                                  migrationDestination) < 0)
+            goto error;
+
+        g_ptr_array_add(priv->luksVhostBlk,
+                        g_steal_pointer(&proc));
+    }
+
+    return 0;
+
+ error:
+    virCHLuksVhostBlkStopAll(vm);
+    return -1;
+}
+
+void
+virCHLuksVhostBlkStopAll(virDomainObj *vm)
+{
+    virCHDomainObjPrivate *priv = CH_DOMAIN_PRIVATE(vm);
+    size_t i;
+
+    if (!priv->luksVhostBlk)
+        return;
+
+    for (i = 0; i < priv->luksVhostBlk->len; i++) {
+        virCHLuksVhostBlk *proc =
+            g_ptr_array_index(priv->luksVhostBlk, i);
+
+        virCHLuksVhostBlkStop(proc);
+    }
+
+    g_ptr_array_set_size(priv->luksVhostBlk, 0);
+}
+
+int
+virCHLuksVhostBlkSetupCgroup(virDomainObj *vm,
+                             virCgroup *cgroup)
+{
+    virCHDomainObjPrivate *priv = CH_DOMAIN_PRIVATE(vm);
+    size_t i;
+
+    for (i = 0; i < priv->luksVhostBlk->len; i++) {
+        virCHLuksVhostBlk *proc =
+            g_ptr_array_index(priv->luksVhostBlk, i);
+
+        if (proc->pid <= 0) {
+            virReportError(VIR_ERR_INTERNAL_ERROR,
+                           _("invalid luks-vhost-blk PID for disk '%1$s'"),
+                           proc->disk->dst);
+            return -1;
+        }
+
+        if (virCgroupAddProcess(cgroup, proc->pid) < 0)
+            return -1;
+    }
+
+    return 0;
 }
 
 void
