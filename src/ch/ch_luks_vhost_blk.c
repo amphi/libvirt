@@ -71,6 +71,45 @@ virCHLuksVhostBlkNew(const char *stateDir,
     return g_steal_pointer(&proc);
 }
 
+virCommand *
+virCHLuksVhostBlkBuildCommand(virCHLuksVhostBlk *proc,
+                              const char *keyPath,
+                              bool migrationDestination)
+{
+    g_autoptr(virCommand) cmd = NULL;
+
+    cmd = virCommandNew(CH_LUKS_VHOST_BLK_BINARY);
+
+    virCommandAddArgList(cmd,
+                         "--socket", proc->socketPath,
+                         "--image", proc->disk->src->path,
+                         "--image-format", "luks2",
+                         "--mapping-name", proc->mappingName,
+                         NULL);
+
+    if (!proc->disk->src->readonly)
+        virCommandAddArg(cmd, "--writable");
+
+    if (migrationDestination) {
+        virCommandAddArg(cmd, "--receive-key-from-migration");
+    } else {
+        if (!keyPath) {
+            virReportError(VIR_ERR_INTERNAL_ERROR, "%s",
+                           _("missing luks-vhost-blk key path"));
+            return NULL;
+        }
+
+        virCommandAddArgList(cmd,
+                             "--key-file", keyPath,
+                             NULL);
+    }
+
+    virCommandSetPidFile(cmd, proc->pidfile);
+    virCommandDaemonize(cmd);
+
+    return g_steal_pointer(&cmd);
+}
+
 void
 virCHLuksVhostBlkFree(virCHLuksVhostBlk *proc)
 {
