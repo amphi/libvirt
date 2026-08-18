@@ -80,6 +80,22 @@
         "type": "github"
       }
     },
+    "crane_3": {
+      "locked": {
+        "lastModified": 1780532242,
+        "narHash": "sha256-D+BsdpxmtUwtqGoY0IXPhHgTlmqgcZKCEo1oMyn7ep0=",
+        "owner": "ipetkov",
+        "repo": "crane",
+        "rev": "59a82a1222dd3b2080b5cc52a1a2e8d5f1b77f37",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ipetkov",
+        "ref": "master",
+        "repo": "crane",
+        "type": "github"
+      }
+    },
     "dried-nix-flakes": {
       "locked": {
         "lastModified": 1756139350,
@@ -96,6 +112,21 @@
       }
     },
     "dried-nix-flakes_2": {
+      "locked": {
+        "lastModified": 1756139350,
+        "narHash": "sha256-pObQv94NclXVXjJV8sTiKwFes4fGEWpkNzDsXw5DqnY=",
+        "owner": "cyberus-technology",
+        "repo": "dried-nix-flakes",
+        "rev": "1b2ba62710c6c1d9eba0e8e3adc029cc2e9291a4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "cyberus-technology",
+        "repo": "dried-nix-flakes",
+        "type": "github"
+      }
+    },
+    "dried-nix-flakes_3": {
       "locked": {
         "lastModified": 1756139350,
         "narHash": "sha256-pObQv94NclXVXjJV8sTiKwFes4fGEWpkNzDsXw5DqnY=",
@@ -164,6 +195,32 @@
         "url": "https://github.com/cyberus-technology/libvirt"
       }
     },
+    "luks-vhost-blk": {
+      "inputs": {
+        "cloud-hypervisor": [
+          "cloud-hypervisor"
+        ],
+        "crane": "crane_3",
+        "dried-nix-flakes": "dried-nix-flakes_3",
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "rust-overlay": "rust-overlay_3"
+      },
+      "locked": {
+        "lastModified": 1787150618,
+        "narHash": "sha256-UPBBFeRY0aDnA+rMZjEcTK7b3a/iBAQgJH7bIcsKC00=",
+        "owner": "amphi",
+        "repo": "luks-vhost-blk",
+        "rev": "5761b151ce9320fa5814d5aa6a3dd64c0efda757",
+        "type": "github"
+      },
+      "original": {
+        "owner": "amphi",
+        "repo": "luks-vhost-blk",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1782233679,
@@ -187,6 +244,7 @@
         "edk2-src": "edk2-src",
         "keycodemapdb": "keycodemapdb",
         "libvirt-prev": "libvirt-prev",
+        "luks-vhost-blk": "luks-vhost-blk",
         "nixpkgs": "nixpkgs"
       }
     },
@@ -224,6 +282,27 @@
         "owner": "oxalica",
         "repo": "rust-overlay",
         "rev": "9b741db17141331fdb26270a1b66b81be8be9edd",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "type": "github"
+      }
+    },
+    "rust-overlay_3": {
+      "inputs": {
+        "nixpkgs": [
+          "luks-vhost-blk",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1780888890,
+        "narHash": "sha256-MUQPFiskEENaJ2N82TRIqpKlHXGXJJkPfKH6W788oQo=",
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "7d5f8d75fc195a236b46633d7679139698aeb35f",
         "type": "github"
       },
       "original": {

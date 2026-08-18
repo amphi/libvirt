@@ -6,6 +6,7 @@
   edk2-src,
   libvirt,
   libvirt-prev,
+  luks-vhost-blk,
 }:
 # Shared flake outputs for the NixOS test environment. The root flake imports
 # this file and combines the exported attrsets with its own outputs as needed.
@@ -59,6 +60,7 @@ let
     (_: prev: {
       cloud-hypervisor = toDebugOptimizedChv cloud-hypervisor.packages."x86_64-linux".default;
       cloud-hypervisor-prev = toDebugOptimizedChv cloud-hypervisor-prev.packages."x86_64-linux".default;
+      luks-vhost-blk = luks-vhost-blk.packages."x86_64-linux".default;
       inherit libvirt libvirt-prev test-helper;
       python3Packages = prev.python3Packages.overrideScope (
         _: _: {

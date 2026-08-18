@@ -22,6 +22,10 @@
     # We use our custom firmware
     edk2-src.url = "git+https://github.com/cyberus-technology/edk2?ref=gardenlinux&submodules=1";
     edk2-src.flake = false;
+
+    luks-vhost-blk.url = "github:amphi/luks-vhost-blk";
+    luks-vhost-blk.inputs.nixpkgs.follows = "nixpkgs";
+    luks-vhost-blk.inputs.cloud-hypervisor.follows = "cloud-hypervisor";
   };
 
   outputs =
@@ -33,6 +37,7 @@
       cloud-hypervisor,
       cloud-hypervisor-prev,
       libvirt-prev,
+      luks-vhost-blk,
       ...
     }:
     let
@@ -151,6 +156,7 @@
           nixpkgs
           cloud-hypervisor
           cloud-hypervisor-prev
+          luks-vhost-blk
           edk2-src
           ;
         libvirt = libvirtPackageSet.libvirt-debugoptimized;
