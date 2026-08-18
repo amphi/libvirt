@@ -3209,6 +3209,88 @@ static int chMigrationJobStart(virDomainObj *vm,
     return 0;
 }
 
+static int
+chMigrationValidateManagedDisks(const chMigrationCookie *cookie,
+                                const virCHDriverConfig *cfg,
+                                const virDomainDef *def)
+{
+    size_t expected = 0;
+    size_t i;
+
+    for (i = 0; i < def->ndisks; i++) {
+        if (virCHDiskUsesLuksVhostBlk(def->disks[i]))
+            expected++;
+    }
+
+    if (cookie->ndisks != expected) {
+        virReportError(VIR_ERR_OPERATION_UNSUPPORTED,
+                       _("source provides %1$zu managed disks but "
+                         "destination expects %2$zu"),
+                       cookie->ndisks,
+                       expected);
+        return -1;
+    }
+
+    for (i = 0; i < cookie->ndisks; i++) {
+        const chMigrationCookieDiskData *data =
+            &cookie->disks[i];
+        virDomainDiskDef *disk;
+        g_autofree char *expectedSocket = NULL;
+
+        if (data->index >= def->ndisks) {
+            virReportError(VIR_ERR_OPERATION_UNSUPPORTED,
+                           _("managed disk index %1$u is out of range"),
+                           data->index);
+            return -1;
+        }
+
+        disk = def->disks[data->index];
+
+        if (!virCHDiskUsesLuksVhostBlk(disk)) {
+            virReportError(VIR_ERR_OPERATION_UNSUPPORTED,
+                           _("disk '%1$s' is not managed by "
+                             "luks-vhost-blk on the destination"),
+                           disk->dst);
+            return -1;
+        }
+
+        if (STRNEQ_NULLABLE(data->target, disk->dst)) {
+            virReportError(VIR_ERR_OPERATION_UNSUPPORTED,
+                           _("managed disk target differs between "
+                             "source and destination"));
+            return -1;
+        }
+
+        if (STRNEQ_NULLABLE(data->alias,
+                            disk->info.alias)) {
+            virReportError(VIR_ERR_OPERATION_UNSUPPORTED,
+                           _("managed disk alias differs between "
+                             "source and destination"));
+            return -1;
+        }
+
+        expectedSocket =
+            virCHLuksVhostBlkSocketPath(cfg->stateDir,
+                                        def,
+                                        disk);
+        if (!expectedSocket)
+            return -1;
+
+        if (STRNEQ(data->socketPath, expectedSocket)) {
+            virReportError(VIR_ERR_OPERATION_UNSUPPORTED,
+                           _("luks-vhost-blk socket for disk '%1$s' "
+                             "differs between source '%2$s' and "
+                             "destination '%3$s'"),
+                           disk->dst,
+                           data->socketPath,
+                           expectedSocket);
+            return -1;
+        }
+    }
+
+    return 0;
+}
+
 /**
  * Runs on the destination and prepares the empty cloud hypervisor process to
  * receive the migration.
@@ -3313,6 +3395,26 @@ chDomainMigratePrepare3(virConnectPtr dconn,
                 }
             }
         }
+    }
+
+    if (!migration_cookie && def->ndisks > 0) {
+        for (size_t i = 0; i < def->ndisks; i++) {
+            if (virCHDiskUsesLuksVhostBlk(def->disks[i])) {
+                virReportError(VIR_ERR_OPERATION_UNSUPPORTED, "%s",
+                               _("migration with luks-vhost-blk disks "
+                               "requires a migration cookie"));
+                rc = -1;
+                goto err_cleanup_port_alloc;
+            }
+        }
+    }
+
+    if (migration_cookie &&
+        chMigrationValidateManagedDisks(migration_cookie,
+                                        cfg,
+                                        def) < 0) {
+        rc = -1;
+        goto err_cleanup_port_alloc;
     }
 
     if (!(vm = virDomainObjListAdd(driver->domains, &def,

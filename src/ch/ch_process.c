@@ -1067,6 +1067,9 @@ virCHProcessInit(virCHDriver *driver,
     if (virCHProcessPrepareHost(driver, vm) < 0)
         return -1;
 
+    if (virCHLuksVhostBlkStartAll(driver, vm, true) < 0)
+        goto cleanup;
+
     if (!priv->monitor) {
         /* And we can get the first monitor connection now too */
         if (!(priv->monitor = virCHProcessConnectMonitor(driver, vm, logfile))) {
@@ -1093,6 +1096,9 @@ virCHProcessInit(virCHDriver *driver,
         DBG("Failed virDomainCgroupSetupCgroup");
         goto cleanup;
     }
+
+    if (virCHLuksVhostBlkSetupCgroup(vm, priv->cgroup) < 0)
+        goto cleanup;
 
     virDomainObjSetState(vm, VIR_DOMAIN_PAUSED, VIR_DOMAIN_PAUSED_MIGRATION);
 
