@@ -10,18 +10,28 @@ struct _chMigrationCookieNetData {
     char *alias;
 };
 
+typedef struct _chMigrationCookieDiskData chMigrationCookieDiskData;
+struct _chMigrationCookieDiskData {
+    unsigned int index;
+    char *alias;
+    char *target;
+    char *socketPath;
+};
+
 typedef struct _chMigrationCookie chMigrationCookie;
 struct _chMigrationCookie {
-
     /* Network properties*/
     /* How many virtual NICs are we saving data for? */
     int nnets;
-
     chMigrationCookieNetData *net;
+
+    size_t ndisks;
+    chMigrationCookieDiskData *disks;
 };
 
 chMigrationCookie *
-chMigrationCookieNew(const virDomainDef *def);
+chMigrationCookieNew(const virDomainDef *def,
+                     const char *stateDir);
 
 void
 chMigrationCookieFree(chMigrationCookie *migration_cookie);

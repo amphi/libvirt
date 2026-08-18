@@ -2903,6 +2903,7 @@ chDomainMigrateBegin3(virDomainPtr domain,
     virCHDriver *driver = domain->conn->privateData;
     g_autoptr(chMigrationCookie) migration_cookie = NULL;
     g_auto(virBuffer) buf = VIR_BUFFER_INITIALIZER;
+    g_autoptr(virCHDriverConfig) cfg = virCHDriverGetConfig(driver);
 
     VIR_INFO("chDomainMigrateBegin3 %p %s %p %p %lu %s",
               domain, xmlin, cookieout, cookieoutlen, flags, dname);
@@ -2928,7 +2929,7 @@ chDomainMigrateBegin3(virDomainPtr domain,
         goto cleanup;
 
     if (cookieout && cookieoutlen) {
-        if (!(migration_cookie = chMigrationCookieNew(vm->def))) {
+        if (!(migration_cookie = chMigrationCookieNew(vm->def, cfg->stateDir))) {
             goto cleanup;
         }
 
@@ -3798,7 +3799,7 @@ chDomainMigratePerform3Impl(virDomainObj *vm,
             g_autofree char *custom_cookiein = NULL;
             int custom_cookieinlen = 0;
 
-            if (!(migration_cookie = chMigrationCookieNew(vm->def))) {
+            if (!(migration_cookie = chMigrationCookieNew(vm->def, cfg->stateDir))) {
                 goto cleanup;
             }
 
