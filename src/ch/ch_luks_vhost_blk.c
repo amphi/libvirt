@@ -376,6 +376,72 @@ virCHLuksVhostBlkStartAll(virCHDriver *driver,
     return -1;
 }
 
+int
+virCHLuksVhostBlkReconnectAll(virCHDriver *driver,
+                              virDomainObj *vm)
+{
+    virCHDomainObjPrivate *priv = CH_DOMAIN_PRIVATE(vm);
+    g_autoptr(virCHDriverConfig) cfg = virCHDriverGetConfig(driver);
+    size_t i;
+
+    if (priv->luksVhostBlk->len != 0) {
+        virReportError(VIR_ERR_INTERNAL_ERROR, "%s",
+                       _("luks-vhost-blk process state is already initialized"));
+        return -1;
+    }
+
+    for (i = 0; i < vm->def->ndisks; i++) {
+        g_autoptr(virCHLuksVhostBlk) proc = NULL;
+        virDomainDiskDef *disk = vm->def->disks[i];
+        int rc;
+
+        if (!virCHDiskUsesLuksVhostBlk(disk))
+            continue;
+
+        proc = virCHLuksVhostBlkNew(cfg->stateDir,
+                                   vm->def,
+                                   disk);
+        if (!proc)
+            goto error;
+
+        rc = virPidFileReadPathIfLocked(proc->pidfile,
+                                        &proc->pid);
+        if (rc < 0 || proc->pid <= 0) {
+            virReportError(VIR_ERR_OPERATION_FAILED,
+                           _("unable to reconnect to luks-vhost-blk "
+                             "process for disk '%1$s'"),
+                           disk->dst);
+            goto error;
+        }
+
+        if (virProcessKill(proc->pid, 0) < 0) {
+            virReportError(VIR_ERR_OPERATION_FAILED,
+                           _("luks-vhost-blk process for disk '%1$s' "
+                             "is not running"),
+                           disk->dst);
+            goto error;
+        }
+
+        if (!virFileExists(proc->socketPath)) {
+            virReportError(VIR_ERR_OPERATION_FAILED,
+                           _("luks-vhost-blk socket '%1$s' "
+                             "for disk '%2$s' is missing"),
+                           proc->socketPath,
+                           disk->dst);
+            goto error;
+        }
+
+        g_ptr_array_add(priv->luksVhostBlk,
+                        g_steal_pointer(&proc));
+    }
+
+    return 0;
+
+ error:
+    g_ptr_array_set_size(priv->luksVhostBlk, 0);
+    return -1;
+}
+
 void
 virCHLuksVhostBlkStopAll(virDomainObj *vm)
 {

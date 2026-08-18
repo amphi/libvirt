@@ -47,6 +47,10 @@ virCHLuksVhostBlkStartAll(virCHDriver *driver,
                           virDomainObj *vm,
                           bool migrationDestination);
 
+int
+virCHLuksVhostBlkReconnectAll(virCHDriver *driver,
+                              virDomainObj *vm);
+
 void
 virCHLuksVhostBlkStopAll(virDomainObj *vm);
 

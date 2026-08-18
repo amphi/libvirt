@@ -26,6 +26,7 @@
 #include "ch_conf.h"
 #include "ch_domain.h"
 #include "ch_driver.h"
+#include "ch_luks_vhost_blk.h"
 #include "ch_migration_cookie.h"
 #include "ch_monitor.h"
 #include "ch_pci_addr.h"
@@ -1067,6 +1068,7 @@ static int
 chDomainSaveRestoreAdditionalValidation(virCHDriver *driver,
                                         virDomainDef *vmdef)
 {
+    size_t i;
     /* SAVE and RESTORE are functional only without any host device
      * passthrough configuration */
     if  (vmdef->nhostdevs > 0) {
@@ -1079,6 +1081,15 @@ chDomainSaveRestoreAdditionalValidation(virCHDriver *driver,
         if (!virBitmapIsBitSet(driver->chCaps, CH_RESTORE_WITH_NEW_TAPFDS)) {
             virReportError(VIR_ERR_OPERATION_INVALID, "%s",
                            _("cannot save/restore domain with network devices"));
+            return -1;
+        }
+    }
+
+    for (i = 0; i < vmdef->ndisks; i++) {
+        if (virCHDiskUsesLuksVhostBlk(vmdef->disks[i])) {
+            virReportError(VIR_ERR_OPERATION_UNSUPPORTED, "%s",
+                           _("save and restore with luks-vhost-blk "
+                             "disks is not supported"));
             return -1;
         }
     }
@@ -1807,8 +1818,17 @@ chDomainReattach(virDomainObj *vm, void*data) {
 
     DBG("Reattach to domain: %s", vm->def->name);
 
-    if (state == VIR_DOMAIN_RUNNING || state == VIR_DOMAIN_PAUSED) {
-        priv->monitor = virCHMonitorReattach(vm, cfg, driver);
+    if (state != VIR_DOMAIN_RUNNING &&
+            state != VIR_DOMAIN_PAUSED)
+        return 0;
+
+    if (virCHLuksVhostBlkReconnectAll(driver, vm) < 0)
+        return -1;
+
+    priv->monitor = virCHMonitorReattach(vm, cfg, driver);
+    if (!priv->monitor) {
+        g_ptr_array_set_size(priv->luksVhostBlk, 0);
+        return -1;
     }
 
     return 0;
@@ -4167,6 +4187,13 @@ chDomainAttachDeviceLive(virDomainObj *vm,
         g_autofree char *payload = NULL;
         g_autofree char *idTmp = NULL;
 
+        if (virCHDiskUsesLuksVhostBlk(dev->data.disk)) {
+            virReportError(VIR_ERR_OPERATION_UNSUPPORTED, "%s",
+                           _("live attach of luks-vhost-blk disks "
+                           "is not supported"));
+            break;
+        }
+
         if (chAssignDeviceDiskAlias(vm->def, dev->data.disk) < 0) {
             DBG("assigning disk alias failed");
             break;
@@ -4717,6 +4744,13 @@ chDomainDetachDeviceLive(virDomainObj *vm,
         if (chDomainDetachPrepDisk(vm, match->data.disk,
                                 &detach.data.disk) < 0) {
             DBG("chDomainDetachPrepDisk failed");
+            return -1;
+        }
+
+        if (virCHDiskUsesLuksVhostBlk(detach.data.disk)) {
+            virReportError(VIR_ERR_OPERATION_UNSUPPORTED, "%s",
+                           _("live detach of luks-vhost-blk disks "
+                           "is not supported"));
             return -1;
         }
     } else if (match->type == VIR_DOMAIN_DEVICE_NET) {
