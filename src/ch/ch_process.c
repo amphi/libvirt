@@ -1067,7 +1067,7 @@ virCHProcessInit(virCHDriver *driver,
     if (virCHProcessPrepareHost(driver, vm) < 0)
         return -1;
 
-    if (virCHLuksVhostBlkStartAll(driver, vm, true) < 0)
+    if (virCHLuksVhostBlkStartAll(driver, vm, logfile, true) < 0)
         goto cleanup;
 
     if (!priv->monitor) {
@@ -1164,7 +1164,7 @@ virCHProcessStart(virCHDriver *driver,
     if (virCHProcessPrepareHost(driver, vm) < 0)
         return -1;
 
-    if (virCHLuksVhostBlkStartAll(driver, vm, false) < 0)
+    if (virCHLuksVhostBlkStartAll(driver, vm, logfile, false) < 0)
         goto cleanup;
 
     if (!priv->monitor) {

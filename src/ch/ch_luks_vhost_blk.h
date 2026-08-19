@@ -45,6 +45,7 @@ virCHLuksVhostBlkBuildCommand(virCHLuksVhostBlk *proc,
 int
 virCHLuksVhostBlkStartAll(virCHDriver *driver,
                           virDomainObj *vm,
+                          int logfile,
                           bool migrationDestination);
 
 int

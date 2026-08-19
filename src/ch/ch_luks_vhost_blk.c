@@ -249,6 +249,7 @@ virCHLuksVhostBlkStop(virCHLuksVhostBlk *proc)
 static int
 virCHLuksVhostBlkStart(virCHLuksVhostBlk *proc,
                        const char *stateDir,
+                       int logfile,
                        bool migrationDestination)
 {
     g_autoptr(virCommand) cmd = NULL;
@@ -282,6 +283,9 @@ virCHLuksVhostBlkStart(virCHLuksVhostBlk *proc,
                                         migrationDestination);
     if (!cmd)
         goto error;
+
+    virCommandSetOutputFD(cmd, &logfile);
+    virCommandSetErrorFD(cmd, &logfile);
 
     if (virCommandRun(cmd, NULL) < 0)
         goto error;
@@ -340,6 +344,7 @@ virCHLuksVhostBlkStart(virCHLuksVhostBlk *proc,
 int
 virCHLuksVhostBlkStartAll(virCHDriver *driver,
                           virDomainObj *vm,
+                          int logfile,
                           bool migrationDestination)
 {
     virCHDomainObjPrivate *priv = CH_DOMAIN_PRIVATE(vm);
@@ -367,6 +372,7 @@ virCHLuksVhostBlkStartAll(virCHDriver *driver,
 
         if (virCHLuksVhostBlkStart(proc,
                                   cfg->stateDir,
+                                  logfile,
                                   migrationDestination) < 0)
             goto error;
 
