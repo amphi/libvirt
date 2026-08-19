@@ -3219,7 +3219,7 @@ static int chMigrationJobStart(virDomainObj *vm,
 static int
 chMigrationValidateManagedDisks(const chMigrationCookie *cookie,
                                 const virCHDriverConfig *cfg,
-                                const virDomainDef *def)
+                                virDomainDef *def)
 {
     size_t expected = 0;
     size_t i;
@@ -3268,7 +3268,9 @@ chMigrationValidateManagedDisks(const chMigrationCookie *cookie,
             return -1;
         }
 
-        if (STRNEQ_NULLABLE(data->alias,
+        if (!disk->info.alias) {
+            disk->info.alias = g_strdup(data->alias);
+        } else if (STRNEQ_NULLABLE(data->alias,
                             disk->info.alias)) {
             virReportError(VIR_ERR_OPERATION_UNSUPPORTED,
                            _("managed disk alias differs between "
