@@ -1244,12 +1244,6 @@ virCHMonitorNew(virDomainObj *vm, virCHDriverConfig *cfg, int logfile)
 
         /* prepare to launch Cloud-Hypervisor socket */
         mon->socketpath = g_strdup_printf("%s/%s-socket", cfg->stateDir, vm->def->name);
-        if (g_mkdir_with_parents(cfg->stateDir, 0777) < 0) {
-            virReportSystemError(errno,
-                                 _("Cannot create socket directory '%1$s'"),
-                                 cfg->stateDir);
-            return NULL;
-        }
 
         if (g_mkdir_with_parents(cfg->saveDir, 0777) < 0) {
             virReportSystemError(errno,

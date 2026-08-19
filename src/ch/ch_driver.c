@@ -1946,6 +1946,13 @@ chStateInitialize(bool privileged,
     if (!(ch_driver->config = virCHDriverConfigNew(privileged)))
         goto cleanup;
 
+    if (g_mkdir_with_parents(ch_driver->config->stateDir, 0777) < 0) {
+        virReportSystemError(errno,
+                             _("Failed to create state dir %1$s"),
+                             ch_driver->config->stateDir);
+        goto cleanup;
+    }
+
     if (!(ch_driver->hostdevMgr = virHostdevManagerGetDefault()))
         goto cleanup;
 
