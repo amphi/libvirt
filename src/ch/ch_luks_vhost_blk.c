@@ -21,6 +21,10 @@
 #include "virutil.h"
 #include "viruuid.h"
 
+#if defined(__linux__)
+# include <linux/capability.h>
+#endif
+
 #define VIR_FROM_THIS VIR_FROM_CH
 #define CH_LUKS_VHOST_BLK_START_TIMEOUT (5 * 1000)
 
@@ -182,6 +186,7 @@ virCHLuksVhostBlkBuildCommand(virCHLuksVhostBlk *proc,
     g_autoptr(virCommand) cmd = NULL;
 
     cmd = virCommandNew(CH_LUKS_VHOST_BLK_BINARY);
+    virCommandAllowCap(cmd, CAP_SYS_ADMIN);
 
     virCommandAddArgList(cmd,
                          "--socket", proc->socketPath,
