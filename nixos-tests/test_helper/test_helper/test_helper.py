@@ -1,6 +1,7 @@
 import ipaddress
 import json
 import os
+import shlex
 import time
 import unittest
 from unittest import TestCase
@@ -676,6 +677,7 @@ def wait_for_ssh(
                 # 1: we checked ping above already
                 # 2: we want to prevent unnecessary log clutter
                 ping_check=False,
+                verbose=False,
             )
             return
         except Exception:
@@ -691,6 +693,7 @@ def ssh(
     ip: str = "192.168.1.2",
     ping_check: bool = True,
     extra_ssh_params: str = "",
+    verbose: bool = True,
 ) -> str:
     """
     Runs the specified command in the Cloud Hypervisor VM via SSH.
@@ -714,13 +717,26 @@ def ssh(
         # calling this function.
         wait_for_ping(machine, ip, retries=1)
 
-    # And here we check if the guest also responds via SSH.
-    status, out = machine.execute(
-        f"sshpass -p {password} ssh {extra_ssh_params} -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no {user}@{ip} {cmd}"
+    command = (
+        f"sshpass -p {password} "
+        f"ssh {extra_ssh_params} "
+        "-o UserKnownHostsFile=/dev/null "
+        "-o StrictHostKeyChecking=no "
+        f"{user}@{ip} {shlex.quote(cmd)}"
     )
-    if status != 0:
-        raise RuntimeError(f"failed to execute cmd in VM: `{cmd}`")
-    return out
+
+    def do_ssh():
+        status, out = machine.execute(command)
+        if status != 0:
+            raise RuntimeError(f"failed to execute cmd in VM: `{cmd}`")
+        return out
+
+    # And here we check if the guest also responds via SSH.
+    if verbose:
+        with machine.nested(f"waiting for ssh {user}@{ip}: {cmd}"):
+            return do_ssh()
+    else:
+        return do_ssh()
 
 
 def number_of_devices(machine: QemuMachine, filter: str = "") -> int:

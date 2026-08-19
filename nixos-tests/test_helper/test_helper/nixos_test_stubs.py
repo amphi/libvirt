@@ -99,6 +99,10 @@ class QemuMachine:
         """Get systemd unit information."""
         return {}
 
+    def nested(self, msg: str, attrs: dict[str, str] = {}) -> Any:
+        """Get nested logger, optionally with extra attributes."""
+        return None
+
 
 # Global machine instances that will be available in test scripts
 # Add your machine names here based on your test configuration
