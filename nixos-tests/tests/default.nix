@@ -210,6 +210,61 @@ let
         )
       ];
     };
+
+    luks_vhost_blk =
+      let
+        additionalConfig = [
+          (
+            { pkgs, lib, ... }:
+            {
+              nixpkgs.overlays = lib.mkAfter [
+                (_final: prev: {
+                  libvirt = prev.libvirt.overrideAttrs (old: {
+                    mesonFlags = builtins.filter (flag: flag != "-Ddriver_secrets=disabled") old.mesonFlags ++ [
+                      "-Ddriver_secrets=enabled"
+                    ];
+                  });
+                })
+              ];
+
+              boot.kernelModules = [
+                "dm_crypt"
+                "loop"
+              ];
+
+              environment.systemPackages = with pkgs; [
+                binutils
+                cryptsetup
+                luks-vhost-blk
+              ];
+
+              systemd.services.virtchd.path = with pkgs; [
+                cryptsetup
+                dmidecode
+                luks-vhost-blk
+                openssh
+                util-linux
+              ];
+              systemd.services.virtchd.serviceConfig.AmbientCapabilities = [
+                "CAP_SYS_ADMIN"
+              ];
+
+              systemd.sockets.virtsecretd.wantedBy = [ "sockets.target" ];
+              systemd.services.virt-secret-init-encryption.serviceConfig = {
+                StateDirectory = "libvirt/secrets";
+                StateDirectoryMode = "0700";
+              };
+            }
+          )
+        ];
+
+      in
+      createTestSuite {
+        inherit enablePortForwarding;
+        testScriptFile = ./testsuite_luks.py;
+        extraControllerConfig = additionalConfig;
+        extraComputeConfig = additionalConfig;
+      };
   };
 
   # Convenience attribute containing all nixos test driver attributes mainly
