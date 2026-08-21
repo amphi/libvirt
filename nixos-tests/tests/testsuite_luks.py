@@ -2,6 +2,8 @@ import unittest
 import xml.etree.ElementTree as ET
 import pathlib
 import tempfile
+import time
+import json
 
 # Following import statement allows for proper python IDE support and proper
 # nix build support. The duplicate listing of imported functions is a bit
@@ -271,11 +273,260 @@ class LibvirtTests(LibvirtTestsBase):  # type: ignore
 
         self.assertEqual(marker, MARKER)
 
+    def test_migration_fio(self):
+        """Verify LUKS-backed disk integrity under live-migration write load.
+
+        Run a sustained fio random-write workload with CRC32C verification
+        metadata, confirm that writes progress across migration, stop fio
+        gracefully to save its state, and verify the completed writes on the
+        destination for data corruption.
+        """
+        FIO_STATE_DIR = "/run/fio-migration-state"
+        FIO_WRITE_RESULT = "/run/fio-migration-write.json"
+        FIO_VALIDATE_RESULT = "/run/fio-migration-verify.json"
+        FIO_WRITE_SERVICE = "fio-migration-write"
+        FIO_WRITE_CMD = " ".join(
+            [
+                "fio",
+                "--name=migration-load",
+                "--filename=/dev/vdb",
+                "--thread=1",
+                "--ioengine=io_uring",
+                "--direct=1",
+                "--rw=randwrite",
+                "--bs=4k",
+                "--iodepth=32",
+                "--size=64M",
+                "--time_based=1",
+                "--runtime=365d",
+                "--verify=crc32c",
+                "--do_verify=0",
+                "--verify_state_save=1",
+                "--randseed=12345",
+                f"--aux-path={FIO_STATE_DIR}",
+                "--output-format=json",
+                f"--output={FIO_WRITE_RESULT}",
+            ]
+        )
+        FIO_VALIDATE_CMD = " ".join(
+            [
+                "fio",
+                "--name=migration-load",
+                "--filename=/dev/vdb",
+                "--thread=1",
+                "--ioengine=io_uring",
+                "--direct=1",
+                "--rw=randwrite",
+                "--bs=4k",
+                "--iodepth=32",
+                "--size=64M",
+                "--verify=crc32c",
+                "--verify_only=1",
+                "--verify_state_load=1",
+                "--verify_fatal=1",
+                "--randseed=12345",
+                f"--aux-path={FIO_STATE_DIR}",
+                "--output-format=json",
+                f"--output={FIO_VALIDATE_RESULT}",
+            ]
+        )
+
+        def fio_write_bytes(machine: QemuMachine) -> int:
+            output = ssh(
+                machine,
+                "pid=$(systemctl show "
+                f"--property=MainPID --value {FIO_WRITE_SERVICE}.service); "
+                'test "$pid" -gt 0; '
+                "awk '/^write_bytes:/ { print $2 }' /proc/$pid/io",
+                ping_check=False,
+                verbose=False,
+            )
+            return int(output.strip())
+
+        def wait_for_fio_progress(
+            machine: QemuMachine,
+            minimum: int,
+            timeout: int = 30,
+        ) -> int:
+            deadline = time.monotonic() + timeout
+            last_value = minimum
+
+            while time.monotonic() < deadline:
+                try:
+                    last_value = fio_write_bytes(machine)
+                    if last_value > minimum:
+                        return last_value
+                except (RuntimeError, ValueError):
+                    pass
+
+                time.sleep(0.2)
+
+            service_state = ssh(
+                machine,
+                "systemctl show "
+                "--property=ActiveState "
+                "--property=Result "
+                "--property=ExecMainStatus "
+                f"{FIO_WRITE_SERVICE}.service",
+                verbose=False,
+            )
+
+            raise RuntimeError(
+                f"fio made no progress within {timeout} seconds:\n{service_state}"
+            )
+
+        def read_fio_result(machine: QemuMachine, path: str):
+            output = ssh(machine, f"cat {path}")
+            json_start = output.find("{")
+
+            if json_start == -1:
+                raise RuntimeError(f"fio produced no JSON in {path}:\n{output}")
+
+            try:
+                result, _ = json.JSONDecoder().raw_decode(output[json_start:])
+            except json.JSONDecodeError as error:
+                raise RuntimeError(
+                    f"fio produced invalid JSON in {path}:\n{output}"
+                ) from error
+
+            if not isinstance(result, dict):
+                raise RuntimeError(
+                    f"fio produced an unexpected JSON value in {path}: {result!r}"
+                )
+
+            return result
+
+        controllerVM.succeed(f"virsh define {DOMAIN_XML_PATH}")
+        controllerVM.succeed(f"virsh attach-device testvm {DISK_XML_PATH} --config")
+
+        controllerVM.succeed("virsh start testvm")
+        wait_for_ssh(controllerVM)
+
+        ssh(controllerVM, f"mkdir {FIO_STATE_DIR}")
+        ssh(
+            controllerVM,
+            "systemd-run "
+            f"--unit={FIO_WRITE_SERVICE} "
+            "--property=Type=exec "
+            "--property=KillSignal=SIGINT "
+            "--property=SuccessExitStatus=128 "
+            "--property=TimeoutStopSec=30s "
+            f"-- {FIO_WRITE_CMD}",
+        )
+
+        service_status = ssh(
+            controllerVM, f"systemctl is-active {FIO_WRITE_SERVICE}.service"
+        ).strip()
+        self.assertEqual(
+            service_status,
+            "active",
+            f"fio service is not active before migration, status: {service_status}",
+        )
+        writes_before_migration = wait_for_fio_progress(controllerVM, 0)
+        self.assertGreater(
+            writes_before_migration, 0, "fio makes no progress before migration"
+        )
+
+        controllerVM.succeed(
+            "virsh migrate "
+            "--domain testvm "
+            "--desturi ch+tcp://computeVM/session "
+            "--persistent "
+            "--live "
+            "--p2p "
+            "--parallel "
+            "--parallel-connections 4"
+        )
+
+        wait_for_ssh(computeVM)
+        service_status = ssh(
+            computeVM, f"systemctl is-active {FIO_WRITE_SERVICE}.service"
+        ).strip()
+        self.assertEqual(
+            service_status,
+            "active",
+            f"fio service is not active after migration, status: {service_status}",
+        )
+        writes_after_migration = wait_for_fio_progress(
+            computeVM, writes_before_migration
+        )
+        self.assertGreater(
+            writes_after_migration,
+            writes_before_migration,
+            "fio made no progress during migration",
+        )
+
+        service_state = ssh(
+            computeVM,
+            f"systemctl stop {FIO_WRITE_SERVICE}.service; "
+            "stop_status=$?; "
+            'printf "StopStatus=%s\\n" "$stop_status"; '
+            "systemctl show "
+            "--property=ActiveState "
+            "--property=Result "
+            "--property=ExecMainStatus "
+            f"{FIO_WRITE_SERVICE}.service",
+            ping_check=False,
+            verbose=False,
+        )
+        print(service_state)
+        self.assertIn(
+            "StopStatus=0",
+            service_state,
+            f"failed to stop fio service:\n{service_state}",
+        )
+        self.assertIn(
+            "ActiveState=inactive",
+            service_state,
+            f"fio service did not become inactive:\n{service_state}",
+        )
+        self.assertIn(
+            "Result=success",
+            service_state,
+            f"fio service did not stop successfully:\n{service_state}",
+        )
+
+        ssh(
+            computeVM,
+            f"ls {FIO_STATE_DIR}/*-verify.state >/dev/null",
+        )
+
+        write_result = read_fio_result(computeVM, FIO_WRITE_RESULT)
+
+        self.assertTrue(write_result["jobs"], "fio produced no write job result")
+        self.assertEqual(
+            write_result["jobs"][0]["error"],
+            0,
+            "fio reported a write error",
+        )
+        self.assertGreater(
+            write_result["jobs"][0]["write"]["io_bytes"],
+            0,
+            "fio completed without writing data",
+        )
+
+        # ssh() raises RuntimeError if fio exits nonzero. With verify_fatal=1,
+        # any checksum mismatch therefore fails the test immediately.
+        ssh(computeVM, FIO_VALIDATE_CMD)
+
+        validation_result = read_fio_result(computeVM, FIO_VALIDATE_RESULT)
+
+        self.assertTrue(
+            validation_result["jobs"],
+            "fio produced no validation job result",
+        )
+        self.assertEqual(
+            validation_result["jobs"][0]["error"],
+            0,
+            "fio detected data corruption after migration",
+        )
+
 
 def suite():
     # Test cases involving live migration sorted in alphabetical order.
     testcases = [
         LibvirtTests.test_migration_simple_read_write,
+        LibvirtTests.test_migration_fio
     ]
 
     suite = unittest.TestSuite()
